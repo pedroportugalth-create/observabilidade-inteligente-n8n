@@ -1,0 +1,235 @@
+{
+  "name": "02 - Servidor MCP de Monitoramento",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## 02 · Servidor MCP\nPublica ferramentas de monitoramento pelo **Model Context Protocol**. Qualquer cliente MCP (o agente do workflow 03, Claude Desktop, Cursor etc.) pode descobrir e chamar estas ferramentas.\n\n- Autenticação **Bearer Token** obrigatória\n- Ferramentas **somente leitura** (nenhuma escrita no banco)\n- Consultas SQL **parametrizadas** ($1) — o texto vindo da IA nunca é concatenado ao SQL",
+        "width": 900,
+        "height": 240,
+        "color": 5
+      },
+      "id": "e9a70e5c-bd6b-45fb-9fec-93878e093b74",
+      "name": "Nota 0",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -80,
+        -300
+      ]
+    },
+    {
+      "parameters": {
+        "authentication": "bearerAuth",
+        "path": "monitoramento-lowcode"
+      },
+      "id": "c8a84aa8-aaf1-4309-9c91-6a67603f946a",
+      "name": "Servidor MCP",
+      "type": "@n8n/n8n-nodes-langchain.mcpTrigger",
+      "typeVersion": 1,
+      "position": [
+        300,
+        0
+      ],
+      "credentials": {
+        "httpBearerAuth": {
+          "id": "cred-mcp-bearer",
+          "name": "MCP Bearer Token"
+        }
+      },
+      "webhookId": "3c3a60e6-834b-4c19-ade9-17caf4edb660"
+    },
+    {
+      "parameters": {
+        "descriptionType": "manual",
+        "toolDescription": "Consulta o histórico de incidentes das automações (código INC, título, automação, categoria, severidade, causa raiz, solução e status). Informe UMA palavra-chave sem vírgulas (ex.: 429, credencial, estoque, AUT-05, webhook) ou 'todos'.",
+        "operation": "executeQuery",
+        "query": "SELECT codigo, titulo, automacao, categoria, severidade, descricao, causa_raiz, solucao, status, aberto_em, resolvido_em\nFROM incidentes\nWHERE lower($1::text) IN ('', 'todos')\n   OR titulo ILIKE '%' || $1 || '%'\n   OR descricao ILIKE '%' || $1 || '%'\n   OR automacao ILIKE '%' || $1 || '%'\n   OR categoria ILIKE '%' || $1 || '%'\n   OR causa_raiz ILIKE '%' || $1 || '%'\nORDER BY aberto_em DESC\nLIMIT 8;",
+        "options": {
+          "queryReplacement": "={{ $fromAI('palavra_chave', 'Uma única palavra-chave, sem vírgulas, para buscar incidentes (ex.: 429, estoque, AUT-02) ou todos', 'string') }}"
+        }
+      },
+      "id": "3010249f-39c0-4cba-b640-e044021e4e9a",
+      "name": "historico_incidentes",
+      "type": "n8n-nodes-base.postgresTool",
+      "typeVersion": 2.6,
+      "position": [
+        0,
+        260
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "cred-postgres",
+          "name": "Supabase Postgres"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "descriptionType": "manual",
+        "toolDescription": "Retorna o status atual das automações monitoradas: responsável, criticidade, status (operando/degradado/falhando/pausado), execuções e falhas dos últimos 7 dias, taxa de erro e último erro. Informe o código (ex.: AUT-05), parte do nome ou 'todas'.",
+        "operation": "executeQuery",
+        "query": "SELECT codigo, nome, plataforma, responsavel, criticidade, status, ultima_execucao,\n       execucoes_7d, falhas_7d, taxa_erro_7d_pct, ultimo_erro\nFROM automacoes\nWHERE lower($1::text) IN ('', 'todas')\n   OR codigo ILIKE '%' || $1 || '%'\n   OR nome ILIKE '%' || $1 || '%'\nORDER BY taxa_erro_7d_pct DESC;",
+        "options": {
+          "queryReplacement": "={{ $fromAI('automacao', 'Código (ex.: AUT-05), parte do nome da automação ou todas', 'string') }}"
+        }
+      },
+      "id": "487c6635-675a-4a35-9ff9-80393971f731",
+      "name": "status_automacoes",
+      "type": "n8n-nodes-base.postgresTool",
+      "typeVersion": 2.6,
+      "position": [
+        250,
+        260
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "cred-postgres",
+          "name": "Supabase Postgres"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "descriptionType": "manual",
+        "toolDescription": "Retorna os indicadores de desempenho do Assistente de Monitoramento nos últimos 30 dias: execuções, taxa de sucesso, tempo médio e p95, confiança média, % de respostas com fontes, % de informação insuficiente, nota média dos usuários e ações aprovadas/rejeitadas.",
+        "operation": "executeQuery",
+        "query": "SELECT * FROM vw_kpis_assistente;",
+        "options": {}
+      },
+      "id": "aa20525a-1456-4d56-b15e-7bd67587c64c",
+      "name": "indicadores_assistente",
+      "type": "n8n-nodes-base.postgresTool",
+      "typeVersion": 2.6,
+      "position": [
+        500,
+        260
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "cred-postgres",
+          "name": "Supabase Postgres"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "mode": "retrieve-as-tool",
+        "toolName": "buscar_base_conhecimento",
+        "toolDescription": "Busca semântica (RAG) na base de conhecimento de operações: runbooks de erros, catálogo de automações, política de severidade, post-mortems e FAQ.",
+        "tableName": {
+          "__rl": true,
+          "value": "documents",
+          "mode": "list",
+          "cachedResultName": "documents"
+        },
+        "topK": 5,
+        "options": {
+          "queryName": "match_documents"
+        }
+      },
+      "id": "9fd6d46d-1c96-4b06-9363-ec3df62ecede",
+      "name": "buscar_base_conhecimento",
+      "type": "@n8n/n8n-nodes-langchain.vectorStoreSupabase",
+      "typeVersion": 1.1,
+      "position": [
+        750,
+        260
+      ],
+      "credentials": {
+        "supabaseApi": {
+          "id": "cred-supabase",
+          "name": "Supabase API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "modelName": "models/gemini-embedding-001"
+      },
+      "id": "98017447-92ad-4572-ad1d-86ee9aa68e35",
+      "name": "Embeddings Gemini",
+      "type": "@n8n/n8n-nodes-langchain.embeddingsGoogleGemini",
+      "typeVersion": 1,
+      "position": [
+        850,
+        480
+      ],
+      "credentials": {
+        "googlePalmApi": {
+          "id": "cred-gemini",
+          "name": "Google Gemini(PaLM) Api account"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "historico_incidentes": {
+      "ai_tool": [
+        [
+          {
+            "node": "Servidor MCP",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "status_automacoes": {
+      "ai_tool": [
+        [
+          {
+            "node": "Servidor MCP",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "indicadores_assistente": {
+      "ai_tool": [
+        [
+          {
+            "node": "Servidor MCP",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "buscar_base_conhecimento": {
+      "ai_tool": [
+        [
+          {
+            "node": "Servidor MCP",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Embeddings Gemini": {
+      "ai_embedding": [
+        [
+          {
+            "node": "buscar_base_conhecimento",
+            "type": "ai_embedding",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "America/Sao_Paulo",
+    "saveManualExecutions": true,
+    "saveDataErrorExecution": "all",
+    "saveDataSuccessExecution": "all"
+  },
+  "pinData": {},
+  "tags": [],
+  "meta": {
+    "templateCredsSetupCompleted": false
+  }
+}

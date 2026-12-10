@@ -1,0 +1,149 @@
+{
+  "name": "04 - Tratamento Global de Erros",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## 04 · Error Workflow\nDefina este workflow em *Settings → Error Workflow* dos workflows 01, 02, 03 e 05. Qualquer falha não tratada é registrada em `execucoes_log` (status `falha_workflow`) e o administrador é avisado no Telegram com o link da execução.",
+        "width": 700,
+        "height": 200,
+        "color": 3
+      },
+      "id": "91b05061-0298-4f65-a472-c7bac9ad3c96",
+      "name": "Nota 0",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -60,
+        -260
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "59cbbdfa-c479-4348-9b76-e66dbef88408",
+      "name": "Error Trigger",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        40
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const CHAT_ADMIN = 'SEU_CHAT_ID'; // chat do administrador no Telegram\nconst e = $input.first().json;\nconst esc = s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');\nconst workflow = e.workflow?.name || 'desconhecido';\nconst no = e.execution?.lastNodeExecuted || e.trigger?.error?.node?.name || '—';\nconst mensagem = e.execution?.error?.message || e.trigger?.error?.message || 'Erro sem mensagem';\nconst url = e.execution?.url || '';\nreturn [{ json: {\n  chat_id: CHAT_ADMIN, workflow, no, erro: `[${no}] ${mensagem}`.slice(0, 1000),\n  texto: `🚨 <b>Falha em workflow</b>\\nWorkflow: ${esc(workflow)}\\nNó: ${esc(no)}\\nErro: ${esc(mensagem).slice(0, 800)}` +\n         (url ? `\\n<a href=\"${esc(url)}\">Abrir execução</a>` : ''),\n} }];"
+      },
+      "id": "58a20bda-44ff-43aa-a970-93eafd032b0e",
+      "name": "Formatar erro",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        240,
+        40
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "create",
+        "tableId": "execucoes_log",
+        "dataToSend": "defineBelow",
+        "fieldsUi": {
+          "fieldValues": [
+            {
+              "fieldId": "workflow",
+              "fieldValue": "={{ $json.workflow }}"
+            },
+            {
+              "fieldId": "status",
+              "fieldValue": "falha_workflow"
+            },
+            {
+              "fieldId": "erro",
+              "fieldValue": "={{ $json.erro }}"
+            }
+          ]
+        }
+      },
+      "id": "3ebf128a-9daa-451e-9e93-97620c178e9b",
+      "name": "Registrar falha",
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [
+        480,
+        -60
+      ],
+      "credentials": {
+        "supabaseApi": {
+          "id": "cred-supabase",
+          "name": "Supabase API"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $json.chat_id }}",
+        "text": "={{ $json.texto }}",
+        "additionalFields": {
+          "appendAttribution": false,
+          "parse_mode": "HTML"
+        }
+      },
+      "id": "f3e5d860-76dc-448a-b57a-242a44776204",
+      "name": "Alertar administrador",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        480,
+        140
+      ],
+      "credentials": {
+        "telegramApi": {
+          "id": "cred-telegram",
+          "name": "Telegram Bot"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Error Trigger": {
+      "main": [
+        [
+          {
+            "node": "Formatar erro",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Formatar erro": {
+      "main": [
+        [
+          {
+            "node": "Registrar falha",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Alertar administrador",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "America/Sao_Paulo",
+    "saveManualExecutions": true,
+    "saveDataErrorExecution": "all",
+    "saveDataSuccessExecution": "all"
+  },
+  "pinData": {},
+  "tags": [],
+  "meta": {
+    "templateCredsSetupCompleted": false
+  }
+}

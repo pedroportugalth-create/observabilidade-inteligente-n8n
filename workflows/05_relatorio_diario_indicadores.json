@@ -1,0 +1,229 @@
+{
+  "name": "05 - Relatório Diário de Indicadores",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## 05 · Relatório diário\nTodos os dias às 08h: consulta os indicadores no Supabase, a IA escreve uma análise curta (tendências, riscos e próximos passos) e o relatório é enviado ao supervisor no Telegram.",
+        "width": 760,
+        "height": 180,
+        "color": 5
+      },
+      "id": "a8de9409-5f3c-4512-b118-a398b62c17bd",
+      "name": "Nota 0",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -60,
+        -240
+      ]
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "triggerAtHour": 8
+            }
+          ]
+        }
+      },
+      "id": "c1f4d122-506c-40a8-8f32-39ca3c8e359b",
+      "name": "Todo dia às 08h",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        40
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT\n  (SELECT row_to_json(k) FROM vw_kpis_assistente k) AS geral,\n  (SELECT json_agg(d) FROM (SELECT * FROM vw_kpis_diarios WHERE dia >= current_date - 7) d) AS ultimos_7_dias,\n  (SELECT json_agg(c) FROM (SELECT categoria, count(*) AS qtd FROM execucoes_log\n      WHERE criado_em >= now() - interval '7 days' AND categoria IS NOT NULL\n      GROUP BY categoria ORDER BY 2 DESC LIMIT 5) c) AS top_categorias,\n  (SELECT json_agg(a) FROM (SELECT codigo, nome, status, taxa_erro_7d_pct, ultimo_erro FROM automacoes\n      WHERE status <> 'operando' OR taxa_erro_7d_pct >= 5 ORDER BY taxa_erro_7d_pct DESC) a) AS automacoes_atencao;",
+        "options": {}
+      },
+      "id": "1a6759eb-3e45-43f1-b119-cf00ef85d4b4",
+      "name": "Consultar indicadores",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        220,
+        40
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "cred-postgres",
+          "name": "Supabase Postgres"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const CHAT_SUPERVISOR = 'SEU_CHAT_ID';\nconst d = $input.first().json;\nconst g = d.geral || {};\n// Texto sem chaves { } para não conflitar com o template do prompt\nconst linhas = [\n  `Execuções 30d: ${g.total_execucoes ?? 0}; taxa de sucesso: ${g.taxa_sucesso_pct ?? '-'}%; falhas: ${g.falhas ?? 0}`,\n  `Tempo médio: ${g.tempo_medio_ms ?? '-'} ms; p95: ${g.tempo_p95_ms ?? '-'} ms`,\n  `Confiança média: ${g.confianca_media ?? '-'}; respostas com fontes: ${g.pct_respostas_com_fontes ?? '-'}%; informação insuficiente: ${g.pct_info_insuficiente ?? '-'}%`,\n  `Nota média dos usuários: ${g.nota_media_usuarios ?? '-'} (${g.qtd_avaliacoes ?? 0} avaliações); ações aprovadas: ${g.acoes_aprovadas ?? 0}; rejeitadas: ${g.acoes_rejeitadas ?? 0}`,\n  'Últimos 7 dias: ' + (d.ultimos_7_dias || []).map(x => `${x.dia}: ${x.execucoes} exec, ${x.falhas} falhas, ${x.tempo_medio_ms ?? '-'} ms`).join(' | '),\n  'Categorias mais frequentes: ' + (d.top_categorias || []).map(x => `${x.categoria} (${x.qtd})`).join(', '),\n  'Automações em atenção: ' + (d.automacoes_atencao || []).map(x => `${x.codigo} ${x.nome} - ${x.status}, ${x.taxa_erro_7d_pct}% erro, último erro: ${x.ultimo_erro || '-'}`).join(' | '),\n];\nconst dados_texto = linhas.join('\\n').replace(/[{}]/g, '');\nreturn [{ json: { chat_id: CHAT_SUPERVISOR, dados_texto } }];"
+      },
+      "id": "4146a5c7-bbfd-4dee-848f-c715afe6db12",
+      "name": "Preparar dados",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        440,
+        40
+      ]
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=Você é analista de confiabilidade (SRE) de automações low-code. Com base SOMENTE nos dados abaixo, escreva um relatório diário em português com no máximo 8 linhas: 1) saúde geral do assistente, 2) automações em risco e por quê, 3) até 3 próximos passos recomendados. Não invente números.\n\nDADOS:\n{{ $json.dados_texto }}"
+      },
+      "id": "ce1755ed-390e-4310-a6b3-3cb314c1dcf8",
+      "name": "Analisar com IA",
+      "type": "@n8n/n8n-nodes-langchain.chainLlm",
+      "typeVersion": 1.5,
+      "position": [
+        660,
+        40
+      ]
+    },
+    {
+      "parameters": {
+        "modelName": "models/gemini-3.5-flash-lite",
+        "options": {
+          "temperature": 0.2,
+          "maxOutputTokens": 4096
+        }
+      },
+      "id": "67b78e9c-e6b6-4878-bb69-d072e13e0b34",
+      "name": "Gemini 3.5 Flash-Lite",
+      "type": "@n8n/n8n-nodes-langchain.lmChatGoogleGemini",
+      "typeVersion": 1.2,
+      "position": [
+        660,
+        260
+      ],
+      "credentials": {
+        "googlePalmApi": {
+          "id": "cred-gemini",
+          "name": "Google Gemini(PaLM) Api account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const base = $('Preparar dados').first().json;\nconst esc = s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');\nconst analise = $input.first().json.text || '';\nconst hoje = new Date().toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' });\nreturn [{ json: { chat_id: base.chat_id,\n  texto: `📈 <b>Relatório diário — ${hoje}</b>\\n\\n${esc(analise)}\\n\\n<b>Dados</b>\\n${esc(base.dados_texto)}`.slice(0, 4000) } }];"
+      },
+      "id": "d1c0b753-de22-4397-bb13-5b057e08e318",
+      "name": "Montar relatório",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        900,
+        40
+      ]
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $json.chat_id }}",
+        "text": "={{ $json.texto }}",
+        "additionalFields": {
+          "appendAttribution": false,
+          "parse_mode": "HTML"
+        }
+      },
+      "id": "b9e4de67-bdaa-45a2-9dcf-95034ecaabe4",
+      "name": "Enviar ao supervisor",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        1120,
+        40
+      ],
+      "credentials": {
+        "telegramApi": {
+          "id": "cred-telegram",
+          "name": "Telegram Bot"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Todo dia às 08h": {
+      "main": [
+        [
+          {
+            "node": "Consultar indicadores",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Consultar indicadores": {
+      "main": [
+        [
+          {
+            "node": "Preparar dados",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Preparar dados": {
+      "main": [
+        [
+          {
+            "node": "Analisar com IA",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gemini 3.5 Flash-Lite": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Analisar com IA",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Analisar com IA": {
+      "main": [
+        [
+          {
+            "node": "Montar relatório",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Montar relatório": {
+      "main": [
+        [
+          {
+            "node": "Enviar ao supervisor",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "America/Sao_Paulo",
+    "saveManualExecutions": true,
+    "saveDataErrorExecution": "all",
+    "saveDataSuccessExecution": "all"
+  },
+  "pinData": {},
+  "tags": [],
+  "meta": {
+    "templateCredsSetupCompleted": false
+  }
+}

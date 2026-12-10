@@ -1,0 +1,257 @@
+{
+  "name": "01 - Ingestão da Base de Conhecimento (RAG)",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## 01 · Ingestão da base de conhecimento\nFormulário recebe os documentos (.md/.txt) → cada arquivo vira um item → o texto é dividido em trechos (chunks de 800 caracteres) → o Google Gemini gera os **embeddings** (gemini-embedding-001, 3072 dimensões) → os vetores são gravados na tabela `documents` do **Supabase (pgvector)**.\n\nMetadados gravados: nome do arquivo, categoria e data da carga — usados para citar as fontes nas respostas.",
+        "width": 760,
+        "height": 220,
+        "color": 4
+      },
+      "id": "71a145ac-213d-4b3a-9dab-6c1413646f7f",
+      "name": "Nota 0",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -80,
+        -260
+      ]
+    },
+    {
+      "parameters": {
+        "formTitle": "Base de Conhecimento — Assistente de Monitoramento",
+        "formDescription": "Envie runbooks, políticas, post-mortems e FAQs (.md ou .txt) para indexação no RAG.",
+        "formFields": {
+          "values": [
+            {
+              "fieldLabel": "Documentos",
+              "fieldType": "file",
+              "multipleFiles": true,
+              "acceptFileTypes": ".md, .txt",
+              "requiredField": true
+            },
+            {
+              "fieldLabel": "Categoria",
+              "fieldType": "dropdown",
+              "requiredField": true,
+              "fieldOptions": {
+                "values": [
+                  {
+                    "option": "runbook"
+                  },
+                  {
+                    "option": "catalogo"
+                  },
+                  {
+                    "option": "politica"
+                  },
+                  {
+                    "option": "boas_praticas"
+                  },
+                  {
+                    "option": "postmortem"
+                  },
+                  {
+                    "option": "faq"
+                  },
+                  {
+                    "option": "outros"
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "095b9dd4-488c-4ff0-825d-016befdbf719",
+      "name": "Formulário de upload",
+      "type": "n8n-nodes-base.formTrigger",
+      "typeVersion": 2.2,
+      "position": [
+        0,
+        60
+      ],
+      "webhookId": "0ee1da1f-df86-4bd0-880b-952bf2adabe6"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Cada arquivo enviado vira um item com o binário em \"data\"\nconst saida = [];\nfor (const item of $input.all()) {\n  for (const bin of Object.values(item.binary || {})) {\n    saida.push({\n      json: {\n        arquivo: bin.fileName,\n        categoria: item.json.Categoria || 'outros',\n        carregado_em: new Date().toISOString(),\n      },\n      binary: { data: bin },\n    });\n  }\n}\nif (saida.length === 0) throw new Error('Nenhum arquivo recebido no formulário.');\nreturn saida;"
+      },
+      "id": "5caa19b3-53b2-4672-8749-dc70824ba1a2",
+      "name": "Separar arquivos",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        240,
+        60
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "insert",
+        "tableName": {
+          "__rl": true,
+          "value": "documents",
+          "mode": "list",
+          "cachedResultName": "documents"
+        },
+        "options": {
+          "queryName": "match_documents"
+        }
+      },
+      "id": "e73ec540-e0ff-4c1e-b061-8371f6191fd7",
+      "name": "Supabase Vector Store (inserir)",
+      "type": "@n8n/n8n-nodes-langchain.vectorStoreSupabase",
+      "typeVersion": 1.1,
+      "position": [
+        500,
+        60
+      ],
+      "credentials": {
+        "supabaseApi": {
+          "id": "cred-supabase",
+          "name": "Supabase API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "modelName": "models/gemini-embedding-001"
+      },
+      "id": "cb492568-6e44-4ac7-ae25-cc24cb051af6",
+      "name": "Embeddings Gemini",
+      "type": "@n8n/n8n-nodes-langchain.embeddingsGoogleGemini",
+      "typeVersion": 1,
+      "position": [
+        420,
+        300
+      ],
+      "credentials": {
+        "googlePalmApi": {
+          "id": "cred-gemini",
+          "name": "Google Gemini(PaLM) Api account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "dataType": "binary",
+        "binaryMode": "specificField",
+        "binaryDataKey": "data",
+        "loader": "textLoader",
+        "options": {
+          "metadata": {
+            "metadataValues": [
+              {
+                "name": "arquivo",
+                "value": "={{ $json.arquivo }}"
+              },
+              {
+                "name": "categoria",
+                "value": "={{ $json.categoria }}"
+              },
+              {
+                "name": "carregado_em",
+                "value": "={{ $json.carregado_em }}"
+              }
+            ]
+          }
+        }
+      },
+      "id": "e9ce1be6-2fa4-4062-a4f8-0c944b09ead2",
+      "name": "Carregador de documentos",
+      "type": "@n8n/n8n-nodes-langchain.documentDefaultDataLoader",
+      "typeVersion": 1,
+      "position": [
+        620,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "chunkSize": 800,
+        "chunkOverlap": 120,
+        "options": {}
+      },
+      "id": "9c80e6f8-e6fe-46a6-8966-2da11a0187a6",
+      "name": "Divisor de texto (chunks)",
+      "type": "@n8n/n8n-nodes-langchain.textSplitterRecursiveCharacterTextSplitter",
+      "typeVersion": 1,
+      "position": [
+        720,
+        500
+      ]
+    }
+  ],
+  "connections": {
+    "Formulário de upload": {
+      "main": [
+        [
+          {
+            "node": "Separar arquivos",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Separar arquivos": {
+      "main": [
+        [
+          {
+            "node": "Supabase Vector Store (inserir)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Embeddings Gemini": {
+      "ai_embedding": [
+        [
+          {
+            "node": "Supabase Vector Store (inserir)",
+            "type": "ai_embedding",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Carregador de documentos": {
+      "ai_document": [
+        [
+          {
+            "node": "Supabase Vector Store (inserir)",
+            "type": "ai_document",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Divisor de texto (chunks)": {
+      "ai_textSplitter": [
+        [
+          {
+            "node": "Carregador de documentos",
+            "type": "ai_textSplitter",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "America/Sao_Paulo",
+    "saveManualExecutions": true,
+    "saveDataErrorExecution": "all",
+    "saveDataSuccessExecution": "all"
+  },
+  "pinData": {},
+  "tags": [],
+  "meta": {
+    "templateCredsSetupCompleted": false
+  }
+}
